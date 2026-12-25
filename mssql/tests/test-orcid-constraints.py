@@ -15,7 +15,7 @@ def main():
     parser.add_argument('--container', default='agora-mssql')
     args = parser.parse_args()
     migrations = Path(__file__).resolve().parents[1] / 'migrations'
-    name = 'irade_orcid_constraints_' + uuid.uuid4().hex[:12]
+    name = 'orcid_constraints_' + uuid.uuid4().hex[:12]
     command = ['docker', 'exec', '-i', args.container, '/bin/bash', '-lc',
                'export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"; exec /opt/mssql-tools18/bin/sqlcmd "$@"',
                'sqlcmd', '-S', 'localhost', '-U', 'sa', '-C', '-b', '-I']

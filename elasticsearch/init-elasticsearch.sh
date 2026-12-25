@@ -49,7 +49,6 @@ ES_SUPER_USER="elastic"
 : "${ELASTIC_PASSWORD:?ELASTIC_PASSWORD must be set in elasticsearch/.env}"
 ES_SUPER_PASS="$ELASTIC_PASSWORD"
 INDEX_NAME="${ES_INDEX:-canvas}"
-IRADE_WORKSPACE_INDEX="${ES_IRADE_WORKSPACE_INDEX:-workspace}"
 ES_USER="${ES_USER_NAME:-agora_user}"
 : "${ES_USER_PASSWORD:?ES_USER_PASSWORD must be set in elasticsearch/.env}"
 ES_USER_PASS="$ES_USER_PASSWORD"
@@ -63,12 +62,8 @@ LOG_RETENTION_POLICY="${ES_LOG_RETENTION_POLICY:-agora-logs-retention}"
 LOG_RETENTION_DAYS="${ES_LOG_RETENTION_DAYS:-90}"
 SNAPSHOT_REPOSITORY="${ES_SNAPSHOT_REPOSITORY:-agora-filesystem}"
 
-if [ "$IRADE_WORKSPACE_INDEX" = "$INDEX_NAME" ]; then
-  echo "[ERROR] ES_IRADE_WORKSPACE_INDEX must be different from ES_INDEX ($INDEX_NAME)." >&2
-  exit 1
-fi
-if [ "$LOG_INDEX" = "$INDEX_NAME" ] || [ "$LOG_INDEX" = "$IRADE_WORKSPACE_INDEX" ]; then
-  echo "[ERROR] ES_LOG_INDEX must be different from ES_INDEX ($INDEX_NAME) and ES_IRADE_WORKSPACE_INDEX ($IRADE_WORKSPACE_INDEX)." >&2
+if [ "$LOG_INDEX" = "$INDEX_NAME" ]; then
+  echo "[ERROR] ES_LOG_INDEX must be different from ES_INDEX ($INDEX_NAME)." >&2
   exit 1
 fi
 if [[ ! "$LOG_INDEX" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
@@ -80,7 +75,7 @@ if [ "$LOG_USER" = "$ES_USER" ] || [ "$LOG_USER" = "$ES_SUPER_USER" ]; then
   exit 1
 fi
 
-echo "=== 1. Elasticsearch 역할 ($ES_ROLE) 생성 및 인덱스($INDEX_NAME, $IRADE_WORKSPACE_INDEX) 권한 부여 ==="
+echo "=== 1. Elasticsearch 역할 ($ES_ROLE) 생성 및 인덱스($INDEX_NAME) 권한 부여 ==="
 
 curl_es -s -f -u "$ES_SUPER_USER:$ES_SUPER_PASS" -X PUT "$ES_HOST/_security/role/$ES_ROLE" \
      -H 'Content-Type: application/json' \
@@ -88,7 +83,7 @@ curl_es -s -f -u "$ES_SUPER_USER:$ES_SUPER_PASS" -X PUT "$ES_HOST/_security/role
   \"cluster\": [],
   \"indices\": [
     {
-      \"names\": [ \"$INDEX_NAME\", \"$IRADE_WORKSPACE_INDEX\", \"${ES_SEARCH_INDEX:-canvas-search}\", \"${ES_SEARCH_INDEX:-canvas-search}-*\" ],
+      \"names\": [ \"$INDEX_NAME\", \"${ES_SEARCH_INDEX:-canvas-search}\", \"${ES_SEARCH_INDEX:-canvas-search}-*\" ],
       \"privileges\": [ \"read\", \"write\", \"view_index_metadata\" ]
     }
   ]
@@ -106,7 +101,7 @@ curl_es -s -f -u "$ES_SUPER_USER:$ES_SUPER_PASS" -X PUT "$ES_HOST/_security/user
 }"
 echo -e "\n[OK] 사용자($ES_USER) 생성 완료"
 
-echo -e "\n=== 3. Elasticsearch 인덱스 ($INDEX_NAME, $IRADE_WORKSPACE_INDEX) 매핑 생성 ==="
+echo -e "\n=== 3. Elasticsearch 인덱스 ($INDEX_NAME) 매핑 생성 ==="
 
 ensure_space_index() {
   local target_index="$1"
@@ -179,7 +174,6 @@ ensure_space_index() {
 }
 
 ensure_space_index "$INDEX_NAME" "canvas-id" "canvas-name"
-ensure_space_index "$IRADE_WORKSPACE_INDEX" "workspace-id" "workspace-name"
 
 echo -e "\n=== 4. 로그 전용 역할($LOG_ROLE) 생성 ==="
 curl_es -s -f -u "$ES_SUPER_USER:$ES_SUPER_PASS" -X PUT "$ES_HOST/_security/role/$LOG_ROLE" \
@@ -239,16 +233,15 @@ curl_es -s -f -u "$ES_SUPER_USER:$ES_SUPER_PASS" -X PUT "$ES_HOST/_snapshot/$SNA
      -H 'Content-Type: application/json' -d '{"type":"fs","settings":{"location":"/usr/share/elasticsearch/snapshots","compress":true}}'
 curl_es -s -f -u "$ES_SUPER_USER:$ES_SUPER_PASS" -X PUT "$ES_HOST/_slm/policy/agora-daily" \
      -H 'Content-Type: application/json' --data-binary @- <<EOF
-{"schedule":"0 30 2 * * ?","name":"<agora-snapshot-{now/d}>","repository":"${SNAPSHOT_REPOSITORY}","config":{"indices":["${INDEX_NAME}","${IRADE_WORKSPACE_INDEX}","${LOG_INDEX}-*"],"include_global_state":false,"ignore_unavailable":true},"retention":{"expire_after":"35d","min_count":7,"max_count":35}}
+{"schedule":"0 30 2 * * ?","name":"<agora-snapshot-{now/d}>","repository":"${SNAPSHOT_REPOSITORY}","config":{"indices":["${INDEX_NAME}","${LOG_INDEX}-*"],"include_global_state":false,"ignore_unavailable":true},"retention":{"expire_after":"35d","min_count":7,"max_count":35}}
 EOF
 echo "[OK] 매일 UTC 02:30 snapshot, 최대 35개/35일 보존 정책 구성 완료."
 
-echo -e "\n=== 8. 신규 사용자($ES_USER) 인증 및 인덱스($INDEX_NAME, $IRADE_WORKSPACE_INDEX) 메타데이터 접근 검증 ==="
+echo -e "\n=== 8. 신규 사용자($ES_USER) 인증 및 인덱스($INDEX_NAME) 메타데이터 접근 검증 ==="
 curl_es -s -f -u "$ES_USER:$ES_USER_PASS" -X GET "$ES_HOST/$INDEX_NAME?pretty" | head -n 15
-curl_es -s -f -u "$ES_USER:$ES_USER_PASS" -X GET "$ES_HOST/$IRADE_WORKSPACE_INDEX?pretty" | head -n 15
 echo ""
 
-echo -e "\n[SUCCESS] 캔버스 인덱스($INDEX_NAME), 워크스페이스 인덱스($IRADE_WORKSPACE_INDEX) 및 로그 인덱스($LOG_INDEX) 초기화가 완료되었습니다."
+echo -e "\n[SUCCESS] 캔버스 인덱스($INDEX_NAME) 및 로그 인덱스($LOG_INDEX) 초기화가 완료되었습니다."
 
 # Search metadata has its own schema and alias; preserve the original snapshot index.
 bash "$SCRIPT_DIR/init-search-index.sh"

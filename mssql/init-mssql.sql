@@ -586,51 +586,6 @@ BEGIN
 END;
 GO
 
--- Separate IRADE workspaces from Agora Canvas metadata and durable runtime cleanup queues.
-IF OBJECT_ID(N'dbo.workspace_info', N'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.workspace_info (
-        workspace_id  INT       IDENTITY(1,1) NOT NULL,
-        redis_id      INT       NULL,
-        cpp_server_id INT       NULL,
-        is_cached     BIT       NOT NULL DEFAULT 0,
-        created_at    DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        updated_at    DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        CONSTRAINT PK_workspace_info PRIMARY KEY CLUSTERED (workspace_id),
-        CONSTRAINT [FK_workspace_info_$(TABLE_REDIS_SERVER)] FOREIGN KEY (redis_id)
-            REFERENCES [$(TABLE_REDIS_SERVER)] (redis_id)
-            ON DELETE NO ACTION
-            ON UPDATE NO ACTION,
-        CONSTRAINT [FK_workspace_info_$(TABLE_CPP_SERVER)] FOREIGN KEY (cpp_server_id)
-            REFERENCES [$(TABLE_CPP_SERVER)] (server_id)
-            ON DELETE NO ACTION
-            ON UPDATE NO ACTION
-    );
-END;
-GO
-
-IF NOT EXISTS (
-    SELECT 1 FROM sys.indexes
-    WHERE name = 'IX_workspace_info_cpp_server'
-      AND object_id = OBJECT_ID(N'dbo.workspace_info')
-)
-    CREATE NONCLUSTERED INDEX IX_workspace_info_cpp_server
-        ON dbo.workspace_info (cpp_server_id);
-GO
-
-IF OBJECT_ID(N'dbo.workspace_runtime_cleanup', N'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.workspace_runtime_cleanup (
-        workspace_id     INT       NOT NULL PRIMARY KEY,
-        created_at       DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-        attempt_count    INT       NOT NULL DEFAULT 0,
-        next_attempt_at  DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
-    );
-    CREATE INDEX IX_workspace_runtime_cleanup_due
-        ON dbo.workspace_runtime_cleanup (next_attempt_at, workspace_id);
-END;
-GO
-
 -- Backend SQL is limited to row-level DML. Schema migrations and account
 -- management continue to run through the administrator-only init path.
 IF DATABASE_PRINCIPAL_ID('agora_runtime') IS NULL
@@ -932,6 +887,34 @@ BEGIN
 END;
 GO
 
+-- One row per canvas password entry, behind rotating password grants. Holds no usable secret.
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET NUMERIC_ROUNDABORT OFF;
+SET XACT_ABORT ON;
+IF OBJECT_ID(N'dbo.space_password_sessions',N'U') IS NULL
+BEGIN
+ CREATE TABLE dbo.space_password_sessions (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES dbo.[$(TABLE_USERS)](user_id),
+  scope VARCHAR(16) NOT NULL,
+  space_id INT NOT NULL,
+  auth_session_id VARCHAR(36) NULL,
+  rotation BIGINT NOT NULL CONSTRAINT DF_SpacePasswordSession_Rotation DEFAULT 0,
+  rotated_at DATETIME2 NULL,
+  verified_at DATETIME2 NOT NULL,
+  expires_at DATETIME2 NOT NULL,
+  revoked_at DATETIME2 NULL
+ );
+ CREATE INDEX IX_SpacePasswordSession_User ON dbo.space_password_sessions(user_id);
+ CREATE INDEX IX_SpacePasswordSession_Expiry ON dbo.space_password_sessions(expires_at);
+END;
+GO
+
 -- Additive migration. No existing account is linked by email, name or unverified ORCID input.
 SET QUOTED_IDENTIFIER ON;
 SET ANSI_NULLS ON;
@@ -954,7 +937,6 @@ BEGIN
   id VARCHAR(64) NOT NULL PRIMARY KEY,
   browser_hash VARCHAR(64) NOT NULL,
   target_user_id BIGINT NULL,
-  workspace_id INT NULL,
   expires_at DATETIME2 NOT NULL,
   consumed BIT NOT NULL
  );
@@ -974,7 +956,7 @@ SET NUMERIC_ROUNDABORT OFF;
 SET XACT_ABORT ON;
 IF COL_LENGTH(N'[$(TABLE_USERS)]',N'orcid') IS NULL
  OR COL_LENGTH(N'[$(TABLE_USERS)]',N'orcid_issuer') IS NULL
- THROW 51000, 'Apply the IRADE ORCID identity migration first', 1;
+ THROW 51000, 'Apply the ORCID identity migration first', 1;
 BEGIN TRANSACTION;
 IF EXISTS(SELECT 1 FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID(N'[$(TABLE_USERS)]') AND name=N'CK_$(TABLE_USERS)_Auth')
  ALTER TABLE [$(TABLE_USERS)] DROP CONSTRAINT [CK_$(TABLE_USERS)_Auth];

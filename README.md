@@ -410,12 +410,16 @@ python3 -m unittest discover -s tests -p test_local_runtime.py
 
 한국어 형태소·오타·동의어·자체 호스팅 E5 의미 검색은 [검색 구성](elasticsearch/SEARCH.md)을 참고하세요. 원본 캔버스와 별도의 검색 projection을 사용합니다.
 
-## IRADE ORCID identity
+## ORCID identity
 
-`mssql/migrations/2026-11-13-irade-orcid.sql` is an additive administrator migration, also included in initial setup. It adds nullable `users.orcid` / `orcid_issuer` fields, a filtered composite unique index separating production and sandbox identities, and the expiring `auth_orcid_attempts` state table. It does not link any existing account or modify existing workspace data. Apply after a verified backup and before deploying the corresponding Spring version. Researcher identifiers are populated only after the Spring server verifies the ORCID OAuth authorization-code exchange; a manually entered ORCID is not authentication proof.
+`mssql/migrations/2026-11-13-irade-orcid.sql` is an additive administrator migration, also included in initial setup. It adds nullable `users.orcid` / `orcid_issuer` fields, a filtered composite unique index separating production and sandbox identities, and the expiring `auth_orcid_attempts` state table. It does not link any existing account. Apply after a verified backup and before deploying the corresponding Spring version. Researcher identifiers are populated only after the Spring server verifies the ORCID OAuth authorization-code exchange; a manually entered ORCID is not authentication proof.
 
 ORCID 전용 계정에는 `mssql/migrations/2026-11-13-orcid-account-constraints.sql`도 필수입니다. 기존 인증·이메일 필수 CHECK를 ORCID 식별자와 공식 issuer가 있는 계정에 맞게 갱신하며, 일반 계정의 기존 필수 조건은 유지합니다. `init-mssql.sql`에 같은 규칙과 재실행 보호를 포함했습니다.
 
 `mssql/migrations/2026-11-21-auth-sessions.sql`은 서버 측 로그인 세션 테이블 `auth_sessions`를 추가하는 additive 마이그레이션이며 `init-mssql.sql`에도 포함했습니다. refresh 비밀값은 SHA-256 해시로만 저장합니다. 이 Spring 버전을 배포하기 전에 적용해야 하며, 배포 후 기존 로그인 토큰은 무효가 되어 사용자가 한 번 다시 로그인합니다.
 
-실제 SQL Server 회귀 검증: `python3 mssql/tests/test-irade-orcid-constraints.py`. 기존 제약 조건으로 실패를 재현한 뒤 수정, 일반 계정 무결성, ORCID 중복·issuer 분리, 탈퇴 후 재가입과 초기화 업그레이드 블록 재실행을 검증합니다. 독립된 임시 DB를 생성하고 삭제하며 운영 사용자 데이터를 사용하지 않습니다.
+`mssql/migrations/2026-12-20-space-password-sessions.sql`은 캔버스 비밀번호 인증을 재발급 방식으로 관리하는 `space_password_sessions`를 추가하는 additive 마이그레이션이며 `init-mssql.sql`에도 포함했습니다. 사용 가능한 비밀값은 저장하지 않습니다. 이 Spring 버전을 배포하기 전에 적용해야 하며(`ddl-auto=validate`), 배포 후 비밀번호 캔버스에서 비밀번호를 한 번 다시 입력합니다.
+
+`mssql/migrations/2026-12-20-z-retire-irade-workspace.sql`은 더 이상 쓰지 않는 IRADE 워크스페이스 테이블(`workspace_info`, `workspace_runtime_cleanup`)과 `auth_orcid_attempts.workspace_id`를 제거합니다. 이를 참조하지 않는 Spring·C++를 배포한 **뒤에** 적용하며, 테이블에 행이 남아 있으면 중단합니다. 회귀 검증은 `python3 mssql/tests/test-retire-irade-workspace.py`입니다.
+
+실제 SQL Server 회귀 검증: `python3 mssql/tests/test-orcid-constraints.py`. 기존 제약 조건으로 실패를 재현한 뒤 수정, 일반 계정 무결성, ORCID 중복·issuer 분리, 탈퇴 후 재가입과 초기화 업그레이드 블록 재실행을 검증합니다. 독립된 임시 DB를 생성하고 삭제하며 운영 사용자 데이터를 사용하지 않습니다.
